@@ -195,7 +195,7 @@ services:
       MW_LE_EMAIL: ${MW_LE_EMAIL?LE contact email must be defined}
       MW_LE_TEST: ${MW_LE_TEST:-true}  # see example_env.sh
       MW_MKCERT: ${MW_MKCERT:-false}  # When LetEncrypt cannot be used set to "true"
-      MW_KEYTYPE: "ecdsa"
+      MW_KEYTYPE: "rsa"
       MW_PRODUCTS: "tak,kc,bl,mtx,matrix,synapse,cryptpad,mas"
       LOG_CONSOLE_FORMATTER: "${LOG_CONSOLE_FORMATTER:-ecs}"
     volumes:
@@ -208,6 +208,7 @@ services:
       - kraftwerk_shared_matrix:/pvarkishares/matrix
       - kraftwerk_shared_cryptpad:/pvarkishares/cryptpad
       - ./le_state:/data/persistent/le/conf  # At least during testing we want to keep LE certs outside of the volumes
+      - ./certbot-cli.ini:/etc/letsencrypt/cli.ini:ro
       - le_certs:/le_certs
     ports:
       - "80:80"
@@ -455,7 +456,7 @@ services:
       RELEASE_TAG: ${RELEASE_TAG:-261121}
       RELEASE_STATUS: ${RELEASE_STATUS:-}
       LOG_CONSOLE_FORMATTER: "${LOG_CONSOLE_FORMATTER:-ecs}"
-      RM_CERT_KEY_TYPE: "${RM_CERT_KEY_TYPE:-EC}"
+      RM_CERT_KEY_TYPE: "${RM_CERT_KEY_TYPE:-RSA}"
     networks:
       - apinet
       - kcnet
@@ -1109,7 +1110,7 @@ services:
       TI_LOG_LEVEL: "20"
       LOG_CONSOLE_FORMATTER: "${LOG_CONSOLE_FORMATTER:-ecs}"
       TI_MTX_SERVER_FQDN: *mtxdomain
-      TI_TAK_CERTS_KTYPE: "${TAK_CERTS_KTYPE:-${RM_CERT_KEY_TYPE:-EC}}"
+      TI_TAK_CERTS_KTYPE: "${TAK_CERTS_KTYPE:-${RM_CERT_KEY_TYPE:-RSA}}"
 
     labels:
         - "autoheal=true"
