@@ -591,7 +591,7 @@ services:
 ####################
   blapi:
     <<: *logging
-    image: ${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/battlelog-api:1.1.1-261027${DOCKER_TAG_EXTRA:-}
+    image: ${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/battlelog-api:1.1.2-261205${DOCKER_TAG_EXTRA:-}
     environment:
       <<: [*bldbconfig_env]
     networks:
