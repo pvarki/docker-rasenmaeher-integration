@@ -705,7 +705,7 @@ services:
 
   mas:
     <<: *logging
-    image: ${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/mas-server:1.0.0-260708-local${DOCKER_TAG_EXTRA:-}
+    image: ${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/mas-server:1.0.1-261205-local${DOCKER_TAG_EXTRA:-}
     build:
       context: ./mas
       dockerfile: Dockerfile
