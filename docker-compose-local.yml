@@ -116,13 +116,13 @@ x-keycloakinit_users_env: &keycloakinit_users_env
   KEYCLOAK_PASSWORD: *kcadminpass # pragma: allowlist secret
 
 x-takbuilds: &takbuildinfo
-  image: &takimage "${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/tak-server:5.8.84-261027-local${DOCKER_TAG_EXTRA:-}"
+  image: &takimage "${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/tak-server:5.9.24-261205-local${DOCKER_TAG_EXTRA:-}"
   build:
     context: ./takserver
     dockerfile: Dockerfile
     target: run
     args:
-      TAK_RELEASE: 5.8-RELEASE-84  # Remember to change also takserver_dist
+      TAK_RELEASE: 5.9-RELEASE-24  # Remember to change also takserver_dist
 
 x-nginxbuilds: &nginxbuildinfo
   image: ${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/nginx-server:1.31.8-261027-local${DOCKER_TAG_EXTRA:-}
@@ -664,7 +664,7 @@ services:
       - kcinit_data:/data/persistent
 
   takserver_dist:  # Here to help CI copy images to alternate registries without adding special logic
-    image: ${HUB_DOCKER_REPO:-docker.io/}pvarki/tak-server-dist:${TAK_RELEASE:-5.8-RELEASE-84}
+    image: ${HUB_DOCKER_REPO:-docker.io/}pvarki/tak-server-dist:${TAK_RELEASE:-5.9-RELEASE-24}
     command: ["true"]
 
 ###################
