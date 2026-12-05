@@ -282,6 +282,9 @@ srt: yes
 # Address of the SRT listener.
 srtAddress: :8890
 
+# Keep Media over QUIC disabled until it is configured for this deployment.
+moq: false
+
 ###############################################
 # Default path settings
 

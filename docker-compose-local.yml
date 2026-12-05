@@ -841,7 +841,7 @@ services:
 ###################
   rmmtx:
     <<: *logging
-    image: ${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/mediamtx-integration:1.7.1-261027-local${DOCKER_TAG_EXTRA:-}
+    image: ${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/mediamtx-integration:1.7.3-261205-local${DOCKER_TAG_EXTRA:-}
     build:
       context: ./mtxauthz
       dockerfile: Dockerfile
@@ -893,7 +893,7 @@ services:
 
   mediamtx:
     <<: *logging
-    image: ${HUB_DOCKER_REPO:-docker.io/}bluenviron/mediamtx:1.18.2
+    image: ${HUB_DOCKER_REPO:-docker.io/}bluenviron/mediamtx:1.22.1
     networks:
       - productnet
       - intranet
