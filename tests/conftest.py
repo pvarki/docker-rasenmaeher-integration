@@ -146,7 +146,7 @@ def error_messages() -> Dict[str, str]:
         "VALUE_MISSING": "value_error.missing",
         "BODY_TEMP_ADMIN_CODE": "body temp_admin_code",
         "BODY_INVITE_CODE": "body invite_code",
-        "FORBIDDEN": "Forbidden",
+        "CALLSIGN_ALREADY_TAKEN": "Callsign already taken",
         "CODE_ALREADY_USED": "Code already used",
         "INVITECODE_TAKEN": "Error. callsign/callsign already taken.",
     }
