@@ -1240,6 +1240,7 @@ services:
       target: production
       args:
         TAKSERVER_IMAGE: *takimage
+        TEMURIN_VERSION: "25"
     network_mode: "service:takconfig"
     environment:
       LOG_CONSOLE_FORMATTER: "${LOG_CONSOLE_FORMATTER:-local}"
