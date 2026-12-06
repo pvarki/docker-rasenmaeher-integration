@@ -351,10 +351,7 @@ services:
 
   openldap:
     <<: *logging
-    image: ${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/openldap-server:1.0.0-260520-local${DOCKER_TAG_EXTRA:-}
-    build:
-      context: ./keycloak/openldap
-      dockerfile: Dockerfile
+    image: ${PVARKI_DOCKER_REPO_NOBUILD:-ghcr.io/}pvarki/openldap-server:2.5.15-261206-local
     networks:
       - kcnet
       - dbnet
@@ -386,9 +383,7 @@ services:
       cfssl:
         condition: service_healthy
     healthcheck:
-      # error 32 is back
-      #test: 'ldapsearch -Q -tt -LLL -Y EXTERNAL -H ldapi:/// "(uid=admin)" -b dc=example,dc=org memberOf  || exit 1'
-      test: "true"
+      test: ["CMD", "/opt/bitnami/scripts/openldap/healthcheck.sh"]
       interval: 5s
       timeout: 5s
       retries: 3
