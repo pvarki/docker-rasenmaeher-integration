@@ -176,7 +176,7 @@ x-mas_admin_client_env: &mas_admin_client_env
 services:
   miniwerk:
     <<: *logging
-    image: ${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/miniwerk-tool:1.11.2-261205${DOCKER_TAG_EXTRA:-}
+    image: ${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/miniwerk-tool:1.11.3-261206${DOCKER_TAG_EXTRA:-}
     environment:
       MW_DOMAIN: *serverdomain
       MW_RASENMAEHER__API_PORT: *apiport
