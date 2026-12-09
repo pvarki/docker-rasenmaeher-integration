@@ -6,6 +6,7 @@ Components
 
    API <api.rst>
    CFSSL <cfssl.rst>
+   Federation Hub <fedhub.rst>
    Miniwerk <miniwerk.rst>
    Keycloak <keycloak.rst>
    KW Product Init <kw_product_init.rst>

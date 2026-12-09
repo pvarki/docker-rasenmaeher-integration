@@ -12,7 +12,11 @@ PORT_DEFAULT = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:-([0-9]+)\}")
 
 
 def extract(compose: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """Return required Compose variables and numerically sorted host ports."""
+    """Return required Compose variables and numerically sorted host ports.
+
+    Services with profiles are optional, so their ports are not required. Compose
+    interpolates every service, so their required variables stay required.
+    """
     required = set()
 
     def visit(value: Any) -> None:
@@ -28,6 +32,8 @@ def extract(compose: dict[str, Any]) -> tuple[list[str], list[str]]:
     visit(compose)
     ports = set()
     for service in compose.get("services", {}).values():
+        if service.get("profiles"):
+            continue
         for mapping in service.get("ports", []):
             if isinstance(mapping, dict):
                 host = str(mapping.get("published", ""))

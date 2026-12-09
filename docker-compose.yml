@@ -115,6 +115,9 @@ x-keycloakinit_users_env: &keycloakinit_users_env
 x-takbuilds: &takbuildinfo
   image: &takimage "${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/tak-server:5.8.84-261027${DOCKER_TAG_EXTRA:-}"
 
+x-fedhubbuilds: &fedhubbuildinfo
+  image: "${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/fedhub-server:5.9-RELEASE-24${DOCKER_TAG_EXTRA:-}"
+
 x-nginxbuilds: &nginxbuildinfo
   image: ${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/nginx-server:1.31.8-261027${DOCKER_TAG_EXTRA:-}
   labels:
@@ -144,6 +147,11 @@ x-takserver_env: &takserver_env
   CA_PASS: &tak_ca_pass ${TAK_CA_PASS:?must be defined} # pragma: allowlist secret
   KEYSTORE_PASS: *tak_ca_pass
   TAK_OCSP_ENABLE: "true"
+  # Optional Federation Hub connection. TAK reads these at the first start only.
+  TAK_FEDHUB_ADDRESS: ${TAK_FEDHUB_ADDRESS:-}
+  TAK_FEDHUB_CA_FINGERPRINT: ${TAK_FEDHUB_CA_FINGERPRINT:-}
+  TAK_FEDHUB_CA_PEM_B64: ${TAK_FEDHUB_CA_PEM_B64:-}
+  TAK_FEDHUB_RECONNECT_INTERVAL: ${TAK_FEDHUB_RECONNECT_INTERVAL:-30}
 
 x-logging: &logging
   logging:
@@ -452,7 +460,7 @@ services:
       RM_KC_REALM: *kc_realm
       RM_LOG_LEVEL: "INFO"
       RM_INTEGRATION_API_TIMEOUT: ${RMAPI_INTEGRATION_API_TIMEOUT:-5} # Might need to raise this with slower/older CPU
-      RELEASE_TAG: ${RELEASE_TAG:-261121}
+      RELEASE_TAG: ${RELEASE_TAG:-261209}
       RELEASE_STATUS: ${RELEASE_STATUS:-}
       LOG_CONSOLE_FORMATTER: "${LOG_CONSOLE_FORMATTER:-ecs}"
       RM_CERT_KEY_TYPE: "${RM_CERT_KEY_TYPE:-EC}"
@@ -1139,6 +1147,79 @@ services:
 # End: TAK #
 ############
 
+###################################################
+# Begin: Federation Hub (COMPOSE_PROFILES=fedhub) #
+###################################################
+  fedhubinit:
+    <<: [*logging, *fedhubbuildinfo]
+    profiles: ["fedhub"]
+    environment:
+      SERVER_DOMAIN: *serverdomain
+      # Optional admin client for the management API (port 9100). Read at the first start only.
+      FEDHUB_ADMIN_CERT_PEM_B64: ${FEDHUB_ADMIN_CERT_PEM_B64:-}
+      FEDHUB_ADMIN_CA_PEM_B64: ${FEDHUB_ADMIN_CA_PEM_B64:-}
+    volumes:
+      - ./fedhub:/fedhub:ro
+      - fedhub_data:/data
+      - ca_public:/ca_public
+    network_mode: none
+    entrypoint: ["/bin/bash", "/fedhub/fedhub.sh"]
+    command: ["init"]
+
+  fedhubdb:
+    <<: *logging
+    image: ${HUB_DOCKER_REPO:-docker.io/}mongo:6.0
+    profiles: ["fedhub"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: martiuser
+      MONGO_INITDB_ROOT_PASSWORD_FILE: /fedhub/db_password  # pragma: allowlist secret
+    volumes:
+      - fedhub_db:/data/db
+      - fedhub_data:/fedhub:ro
+    networks:
+      - fedhubnet
+    depends_on:
+      fedhubinit:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  fedhub:
+    <<: [*logging, *fedhubbuildinfo]
+    profiles: ["fedhub"]
+    environment:
+      SERVER_DOMAIN: *serverdomain
+      # The hub sizes its heaps from the host RAM by default (broker 75 %).
+      BROKER_MAX_HEAP: 1024
+      UI_MAX_HEAP: 512
+      POLICY_MAX_HEAP: 512
+      PLUGIN_MANAGER_MAX_HEAP: 256
+    volumes:
+      - ./fedhub:/fedhub:ro
+      - fedhub_data:/data
+    networks:
+      fedhubnet:
+      taknet:
+        aliases:
+          - "fedhub.${SERVER_DOMAIN:?domain must be defined}"  # This deployment's own TAK Server
+    ports:
+      - "9100:9100"  # Management API. Allow only the orchestrator in the firewall.
+      - "9102:9102"  # Federation, protocol 2
+    depends_on:
+      fedhubdb:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "/fedhub/fedhub.sh"]
+    command: ["start"]
+    restart: unless-stopped
+#################################
+# End: Federation Hub           #
+#################################
+
 #############################
 # BEGIN: consolidated NGinx #
 #############################
@@ -1245,6 +1326,7 @@ networks:
   dbnet:
   intranet:
   taknet:
+  fedhubnet:
 
 volumes:
   kraftwerk_data:
@@ -1280,3 +1362,5 @@ volumes:
   ui_files:
   mas_data:
   synapse_data:
+  fedhub_data:
+  fedhub_db:

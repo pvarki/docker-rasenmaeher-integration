@@ -1,5 +1,5 @@
 [tool.bumpversion]
-current_version = "261121"
+current_version = "261209"
 parse = "(?P<calver>\\d+)"
 serialize = ["{calver}"]
 search = "{current_version}"

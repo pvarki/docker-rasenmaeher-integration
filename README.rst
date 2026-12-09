@@ -88,6 +88,18 @@ And redirected to the server if behind NAT or similar.
   - 9889 WebRTC
   - 9996 Playback for recorded streams/videos
 
+Optional Federation Hub
+^^^^^^^^^^^^^^^^^^^^^^^
+
+With ``COMPOSE_PROFILES=fedhub``, the deployment also runs a TAK Federation Hub.
+It needs the DNS name ``fedhub.domain`` and these ports:
+
+  - 9102 (Federation Hub, TAK Servers that federate through the hub)
+  - 9100 (Federation Hub management API, only for the management client)
+
+The generated lists in ``.well-known`` do not include this DNS name or these ports,
+because the hub is optional. See ``fedhub/README.rst``.
+
 Downloading and composing Deploy App
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
