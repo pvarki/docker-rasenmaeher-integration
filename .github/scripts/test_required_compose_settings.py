@@ -8,10 +8,15 @@ compose = {
     "services": {
         "web": {
             "ports": ["${WEB_PORT:-443}:443", "8091-8094:8091-8094", "8890:8890/udp"],
-        }
+        },
+        "optional": {
+            "profiles": ["extra"],
+            "environment": {"SECRET": "${PROFILE_NEEDED:?message}"},
+            "ports": ["9102:9102"],
+        },
     },
 }
-assert extract(compose) == (["ALSO_NEEDED", "BARE", "NEEDED"], ["443", "8091-8094", "8890/udp"])
+assert extract(compose) == (["ALSO_NEEDED", "BARE", "NEEDED", "PROFILE_NEEDED"], ["443", "8091-8094", "8890/udp"])
 
 environment = {"MW_PRODUCTS": " tak, kc, cryptpad, tak, "}
 compose = {"services": {"miniwerk": {"environment": environment}}}
