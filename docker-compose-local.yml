@@ -46,7 +46,6 @@ x-rmcryptpad_dbconfig_env: &rmcryptpad_dbconfig_env
   RMCRYPTPAD_DATABASE_HOST: postgres
   RMCRYPTPAD_DATABASE_USER: &rmcryptpad_dbuser ${RMCRYPTPAD_DATABASE_USER:-rmcryptpad}
   RMCRYPTPAD_DATABASE_PASSWORD: &rmcryptpad_dbpass ${RMCRYPTPAD_DATABASE_PASSWORD:-rmcryptpaddbpwd} # pragma: allowlist secret
-  RMCRYPTPAD_OIDC_CLIENT_SECRET: &rmcryptpad_oidc_client_secret ${RMCRYPTPAD_OIDC_CLIENT_SECRET:-rmcryptpadclientsecret} # pragma: allowlist secret
 
 x-tak_dbconfig_env: &takdbconfig_env
   POSTGRES_DB: &takdbname ${TAK_DATABASE_NAME:-tak}
@@ -420,8 +419,10 @@ services:
       #KC_LOG_LEVEL: debug
       # REMINDER: KEYCLOAK_EXTRA_ARGS is defined in keycloak_tls_env
     networks:
-      - kcnet
-      - dbnet
+      kcnet:
+        aliases:
+          - *kcdomain
+      dbnet:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -603,6 +604,7 @@ services:
       intranet:
         aliases:
           - *mtlsdomain
+          - *serverdomain
       ocspnet:
     ports:
       - "${NGINX_HTTP_PORT:-8015}:${NGINX_HTTP_PORT:-8015}"
@@ -667,8 +669,8 @@ services:
 ###################
   matrixrmapi:
     <<: *logging
-    image: ${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/matrix-integration:1.6.2-261231-local${DOCKER_TAG_EXTRA:-}
-    build:
+    image: &matriximage ${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/matrix-integration:1.6.2-261231-local${DOCKER_TAG_EXTRA:-}
+    build: &matrixbuild
       context: ./matrixrmapi
       dockerfile: Dockerfile
       target: production
@@ -738,7 +740,7 @@ services:
       MAS_PUBLIC_BASE: "https://mas.${SERVER_DOMAIN:-localmaeher.dev.pvarki.fi}:${NGINX_HTTPS_PORT:-4439}/"
       MAS_WEB_BIND: "[::]:8080"
       MAS_SYNAPSE_ENDPOINT: "http://synapse:8008"
-      KC_ISSUER: "https://kc.${SERVER_DOMAIN:-localmaeher.dev.pvarki.fi}:9443/realms/${KCP_REALM:-RASENMAEHER}"
+      KC_ISSUER: &kcissuer "https://kc.${SERVER_DOMAIN:-localmaeher.dev.pvarki.fi}:9443/realms/${KCP_REALM:-RASENMAEHER}"
     healthcheck:
       test: 'curl -fSs http://localhost:8081/health || exit 1'
       interval: 15s
@@ -928,20 +930,29 @@ services:
 ###################
   cryptpad_data_perms:
     <<: *logging
-    image: ${HUB_DOCKER_REPO:-docker.io/}bash:latest
+    # The Matrix image packages /kw_product_init with a shell for the first-run check.
+    image: *matriximage
+    build: *matrixbuild
     user: "0:0"
+    entrypoint: ["/bin/sh", "-ec"]
     command:
-      [
-        "/usr/local/bin/bash",
-        "-lc",
-        "mkdir -p /cryptpad/blob /cryptpad/block /cryptpad/data /cryptpad/files /data/oidc && chown -R 4001:4001 /cryptpad /data/oidc",
-      ]
+      - |
+        chown -R 4001:4001 /cryptpad
+        if [ ! -s /cryptpad/data/oidc/registration.json ] && [ ! -s /cryptpad/data/public/mtlsclient.pem ]; then
+          exec setpriv --reuid=4001 --regid=4001 --clear-groups /kw_product_init --datapath /cryptpad/data init /pvarki/kraftwerk-init.json
+        fi
+    depends_on:
+      rmnginx:
+        condition: service_healthy
+    networks:
+      - intranet
     volumes:
+      - kraftwerk_shared_cryptpad:/pvarki:ro
+      - ca_public:/ca_public:ro
       - cryptpad_blob:/cryptpad/blob
       - cryptpad_block:/cryptpad/block
       - cryptpad_data:/cryptpad/data
       - cryptpad_files:/cryptpad/files
-      - rmcryptpad_oidc:/data/oidc
     restart: "no"
 
   rmcryptpad:
@@ -953,10 +964,9 @@ services:
     user: "4001:4001"
     environment:
       <<: [*rmcryptpad_dbconfig_env]
-      RMCRYPTPAD_PUBLIC_URL: https://mtls.cryptpad.${SERVER_DOMAIN:-localmaeher.dev.pvarki.fi}:${NGINX_HTTPS_PRODUCT_PORT:-4626}
-      RMCRYPTPAD_PUBLIC_SANDBOX_URL: https://mtls.sandbox.cryptpad.${SERVER_DOMAIN:-localmaeher.dev.pvarki.fi}:${NGINX_HTTPS_PRODUCT_PORT:-4626}
-      RMCRYPTPAD_OIDC_ISSUER: https://rmcryptpad.${SERVER_DOMAIN:-localmaeher.dev.pvarki.fi}:${NGINX_HTTPS_PRODUCT_PORT:-4626}
-      RMCRYPTPAD_OIDC_CLIENT_ID: ${RMCRYPTPAD_OIDC_CLIENT_ID:-cryptpad}
+      RMCRYPTPAD_PUBLIC_URL: &cryptpadorigin https://mtls.cryptpad.${SERVER_DOMAIN:-localmaeher.dev.pvarki.fi}:${NGINX_HTTPS_PRODUCT_PORT:-4626}
+      RMCRYPTPAD_PUBLIC_SANDBOX_URL: &cryptpadsandbox https://mtls.sandbox.cryptpad.${SERVER_DOMAIN:-localmaeher.dev.pvarki.fi}:${NGINX_HTTPS_PRODUCT_PORT:-4626}
+      RMCRYPTPAD_OIDC_ISSUER: *kcissuer
       RMCRYPTPAD_RMCN: ${RMCRYPTPAD_RMCN:-rasenmaeher}
       LOG_CONSOLE_FORMATTER: "${LOG_CONSOLE_FORMATTER:-local}"
       UVICORN_LOG_LEVEL: "debug"
@@ -966,9 +976,6 @@ services:
       - productnet
       - intranet
       - dbnet
-    volumes:
-      - kraftwerk_shared_cryptpad:/pvarki
-      - rmcryptpad_oidc:/data/oidc
     depends_on:
       postgres:
         condition: service_healthy
@@ -1010,10 +1017,10 @@ services:
       ]
     restart: "no"
 
-  cryptpad:
+  cryptpad_register:
     <<: *logging
-    image: ${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/cryptpad-server:2026.10.2-261227-local${DOCKER_TAG_EXTRA:-}
-    build:
+    image: &cryptpadimage ${PVARKI_DOCKER_REPO:-ghcr.io/}pvarki/cryptpad-server:2026.10.2-261227-local${DOCKER_TAG_EXTRA:-}
+    build: &cryptpadbuild
       context: ./cryptpad
       dockerfile: docker/cryptpad/Dockerfile
       args:
@@ -1021,22 +1028,63 @@ services:
         CRYPTPAD_SSO_VERSION: ${CRYPTPAD_SSO_VERSION:-1.0.0}
         NODE_IMAGE: ${CRYPTPAD_NODE_IMAGE:-node:22-bookworm-slim@sha256:4f77a690f2f8946ab16fe1e791a3ac0667ae1c3575c3e4d0d4589e9ed5bfaf3d}
     user: "4001:4001"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        cd /cryptpad/data
+        cat /ca_public/ca_chain.pem > stack-ca.pem
+        if [ -s /ca_public/miniwerk_ca.pem ]; then
+          printf '\n' >> stack-ca.pem
+          cat /ca_public/miniwerk_ca.pem >> stack-ca.pem
+        fi
+        [ ! -s oidc/registration.json ] || exit 0
+        mkdir -p oidc
+        stage=$$(mktemp -d oidc/.register.XXXXXX)
+        trap 'rm -rf "$$stage"' EXIT
+        mkdir "$$stage/public" "$$stage/oidc"
+        ln -s /cryptpad/data/private "$$stage/private"
+        ln -s /cryptpad/data/public/mtlsclient.pem "$$stage/public/mtlsclient.pem"
+        /kc_client_init get_jwt --datapath "$$stage" /pvarki/kraftwerk-init.json >/dev/null
+        # MiniWerk omits the Keycloak fields used by register_oidc.
+        /kc_client_init register_oidc --datapath "$$stage" /dev/stdin <<EOF
+        {"rasenmaeher":{"kc":{"base_uri":"https://$$KCDOMAIN:9443","realm":"$$KCREALM"}},
+         "oidc":{"client_registration":{"client_name":"CryptPad"}}}
+        EOF
+        node -e 'const r = require(process.argv[1]); if (!r.client_id || !r.client_secret) process.exit(1)' "./$$stage/oidc/registration.json"
+        mv "$$stage/oidc/registration.json" oidc/registration.json
     environment:
-      CPAD_MAIN_DOMAIN: https://mtls.cryptpad.${SERVER_DOMAIN:-localmaeher.dev.pvarki.fi}:${NGINX_HTTPS_PRODUCT_PORT:-4626}
-      CPAD_SANDBOX_DOMAIN: https://mtls.sandbox.cryptpad.${SERVER_DOMAIN:-localmaeher.dev.pvarki.fi}:${NGINX_HTTPS_PRODUCT_PORT:-4626}
-      CPAD_SSO_NAME: ${CPAD_SSO_NAME:-rmcryptpad}
-      CPAD_SSO_DISCOVERY_URL: http://rmcryptpad:8000
-      CPAD_SSO_ISSUER: https://rmcryptpad.${SERVER_DOMAIN:-localmaeher.dev.pvarki.fi}:${NGINX_HTTPS_PRODUCT_PORT:-4626}
-      CPAD_SSO_CLIENT_ID: ${RMCRYPTPAD_OIDC_CLIENT_ID:-cryptpad}
-      CPAD_SSO_CLIENT_SECRET: *rmcryptpad_oidc_client_secret
-      CPAD_CONF: /cryptpad/config/config.js
+      KCDOMAIN: *kcdomain
+      KCREALM: *kc_realm
+    networks:
+      - intranet
+      - kcnet
+    volumes:
+      - kraftwerk_shared_cryptpad:/pvarki:ro
+      - ca_public:/ca_public:ro
+      - cryptpad_data:/cryptpad/data
+    depends_on:
+      cryptpad_data_perms:
+        condition: service_completed_successfully
+      keycloak-init:
+        condition: service_completed_successfully
+    restart: "no"
+
+  cryptpad:
+    <<: *logging
+    image: *cryptpadimage
+    build: *cryptpadbuild
+    user: "4001:4001"
+    environment:
+      CRYPTPAD_PUBLIC_ORIGIN: *cryptpadorigin
+      CRYPTPAD_SANDBOX_ORIGIN: *cryptpadsandbox
+      CPAD_SSO_ISSUER: *kcissuer
       HOME: /tmp
-      NODE_EXTRA_CA_CERTS: /tmp/cryptpad-extra-ca.pem
+      NODE_EXTRA_CA_CERTS: /cryptpad/data/stack-ca.pem
     networks:
       - productnet
-      - intranet
+      - kcnet
     volumes:
-      - ca_public:/ca_public
       - cryptpad_blob:/cryptpad/blob
       - cryptpad_block:/cryptpad/block
       - cryptpad_data:/cryptpad/data
@@ -1044,7 +1092,7 @@ services:
       - ./cryptpad/config/config.js:/cryptpad/config/config.js:ro
       - ./cryptpad/customize:/cryptpad/customize.local:ro
     depends_on:
-      cryptpad_data_perms:
+      cryptpad_register:
         condition: service_completed_successfully
       rmcryptpad:
         condition: service_healthy
@@ -1292,7 +1340,7 @@ services:
       NGINX_CRYPTPAD_UPSTREAM: "cryptpad"
       NGINX_CRYPTPAD_UPSTREAM_PORT: "3000"
       NGINX_CRYPTPAD_WEBSOCKET_UPSTREAM: "cryptpad"
-      NGINX_CRYPTPAD_WEBSOCKET_UPSTREAM_PORT: "3003"
+      NGINX_CRYPTPAD_WEBSOCKET_UPSTREAM_PORT: "3000"
       NGINX_RMCRYPTPAD_UPSTREAM: "rmcryptpad"
       NGINX_RMCRYPTPAD_UPSTREAM_PORT: "8000"
       NGINX_CERT_NAME: "rasenmaeher"
@@ -1380,7 +1428,6 @@ volumes:
   kraftwerk_shared_rmmtx:
   kraftwerk_shared_cryptpad:
   rmmtx_data:
-  rmcryptpad_oidc:
   cryptpad_blob:
   cryptpad_block:
   cryptpad_data:
