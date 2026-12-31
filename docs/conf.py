@@ -186,7 +186,7 @@ for root, _, files in os.walk(BASEDIR):  # pylint: disable=E1101 # false positiv
 
         if found:
             breath_src[parent_project] = (parent_dir_abs, breathe_srcs_list)
-            breathe_projects.update({k: v[0] for k, v in breath_src.items()})  # mypy: ignore
+            breathe_projects.update({k: v[0] for k, v in breath_src.items()})
 
 print(f"breathe_projects_source: {breathe_projects.keys()}")
 

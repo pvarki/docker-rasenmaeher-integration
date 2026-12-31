@@ -1,6 +1,8 @@
 """Regression tests for CryptPad integration glue files."""
 
+import json
 from pathlib import Path
+import subprocess
 
 import pytest
 
@@ -10,8 +12,6 @@ NGINX_TEMPLATE = REPO_ROOT / "nginx" / "templates_consolidated" / "default.conf.
 RMAPI_CONTAINER_INIT = REPO_ROOT / "api" / "docker" / "container-init.sh"
 LOCAL_COMPOSE = REPO_ROOT / "docker-compose-local.yml"
 MAIN_COMPOSE = REPO_ROOT / "docker-compose.yml"
-CRYPTPAD_SSO_CONFIG = REPO_ROOT / "cryptpad" / "config" / "sso.js"
-CRYPTPAD_ENTRYPOINT = REPO_ROOT / "cryptpad" / "docker" / "cryptpad" / "docker-entrypoint.sh"
 
 
 def _read(path: Path) -> str:
@@ -53,40 +53,68 @@ def test_main_compose_keeps_cryptpad_manifest_hosts_explicit() -> None:
     assert 'MW_CRYPTPAD__USER_HOST: "mtls.cryptpad"' in compose
 
 
-def test_main_compose_cryptpad_runtime_urls_are_domain_parameterized() -> None:
-    """Real deployments must build CryptPad URLs from SERVER_DOMAIN, not from local-only hostnames."""
-    compose = _read(MAIN_COMPOSE)
-    cryptpad_section = compose.split("###################\n# Begin: CryptPad #\n###################", maxsplit=1)[1]
-    cryptpad_section = cryptpad_section.split("#################\n# End: CryptPad #\n#################", maxsplit=1)[0]
-    assert (
-        "CPAD_MAIN_DOMAIN: https://mtls.cryptpad.${SERVER_DOMAIN:?domain must be defined}:"
-        "${NGINX_HTTPS_PRODUCT_PORT:-4626}" in cryptpad_section
+@pytest.mark.parametrize("filename", [LOCAL_COMPOSE, MAIN_COMPOSE])
+def test_cryptpad_keycloak(filename: Path, tmp_path: Path) -> None:
+    """The adapter, registration and browser must agree on the issuer and public URLs."""
+    result = subprocess.run(
+        ["docker", "compose", "-f", str(filename), "config", "--no-interpolate", "--format", "json"],
+        check=True,
+        capture_output=True,
+        text=True,
     )
-    assert (
-        "CPAD_SANDBOX_DOMAIN: https://mtls.sandbox.cryptpad.${SERVER_DOMAIN:?domain must be defined}:"
-        "${NGINX_HTTPS_PRODUCT_PORT:-4626}" in cryptpad_section
-    )
-    assert "CPAD_SSO_ISSUER: https://rmcryptpad.${SERVER_DOMAIN:?domain must be defined}" in cryptpad_section
-    assert (
-        "RMCRYPTPAD_PUBLIC_URL: https://mtls.cryptpad.${SERVER_DOMAIN:?domain must be defined}:"
-        "${NGINX_HTTPS_PRODUCT_PORT:-4626}" in cryptpad_section
-    )
-    assert (
-        "RMCRYPTPAD_PUBLIC_SANDBOX_URL: https://mtls.sandbox.cryptpad.${SERVER_DOMAIN:?domain must be defined}:"
-        "${NGINX_HTTPS_PRODUCT_PORT:-4626}" in cryptpad_section
-    )
-    assert "RMCRYPTPAD_OIDC_ISSUER: https://rmcryptpad.${SERVER_DOMAIN:?domain must be defined}" in cryptpad_section
-    assert "cryptpad.localhost" not in cryptpad_section
+    services = json.loads(result.stdout)["services"]
+    server = services["cryptpad"]
+    init = services["cryptpad_register"]
+    adapter = services["rmcryptpad"]["environment"]
+    env = server["environment"]
+    issuer = services["mas"]["environment"]["KC_ISSUER"]
+    assert issuer.startswith("https://kc.${SERVER_DOMAIN") and issuer.endswith(":9443/realms/${KCP_REALM:-RASENMAEHER}")
+    assert env["CPAD_SSO_ISSUER"] == adapter["RMCRYPTPAD_OIDC_ISSUER"] == issuer
+    registration = init["environment"]
+    assert issuer == f"https://{registration['KCDOMAIN']}:9443/realms/{registration['KCREALM']}"
+    assert env["CRYPTPAD_PUBLIC_ORIGIN"] == adapter["RMCRYPTPAD_PUBLIC_URL"]
+    assert env["CRYPTPAD_SANDBOX_ORIGIN"] == adapter["RMCRYPTPAD_PUBLIC_SANDBOX_URL"]
+    assert env["CRYPTPAD_PUBLIC_ORIGIN"].startswith("https://mtls.cryptpad.${SERVER_DOMAIN")
+    assert env["CRYPTPAD_SANDBOX_ORIGIN"].startswith("https://mtls.sandbox.cryptpad.${SERVER_DOMAIN")
+    assert env["NODE_EXTRA_CA_CERTS"] == "/cryptpad/data/stack-ca.pem"
+    assert server["depends_on"]["cryptpad_register"]["condition"] == "service_completed_successfully"
+    identity = services["cryptpad_data_perms"]
+    assert identity["depends_on"]["rmnginx"]["condition"] == "service_healthy"
+    assert "/kw_product_init --datapath /cryptpad/data init /pvarki/kraftwerk-init.json" in identity["command"][0]
+    assert init["image"] == server["image"]
+    assert init["depends_on"]["cryptpad_data_perms"]["condition"] == "service_completed_successfully"
+    assert "kcnet" in init["networks"] and "kcnet" in server["networks"]
+    assert services["keycloak"]["networks"]["kcnet"]["aliases"][0] in issuer
+    assert any(v["source"] == "kraftwerk_shared_cryptpad" and v["read_only"] for v in init["volumes"])
+    for service in (server, init, identity):
+        assert any(v["source"] == "cryptpad_data" and v["target"] == "/cryptpad/data" for v in service["volumes"])
+
+    _check_registration(init["command"][0].replace("$$", "$"), tmp_path)
 
 
-def test_cryptpad_oidc_discovery_uses_internal_rmcryptpad_service() -> None:
-    """CryptPad server-side issuer discovery must not depend on localhost-pointing FQDN DNS."""
-    local_compose = _read(LOCAL_COMPOSE)
-    main_compose = _read(MAIN_COMPOSE)
-    sso_config = _read(CRYPTPAD_SSO_CONFIG)
-    assert "CPAD_SSO_DISCOVERY_URL: http://rmcryptpad:8000" in local_compose
-    assert "CPAD_SSO_DISCOVERY_URL: http://rmcryptpad:8000" in main_compose
-    assert "process.env.CPAD_SSO_DISCOVERY_URL" in sso_config
+def _check_registration(script: str, tmp_path: Path) -> None:
+    """A failed token request must leave no tokens behind or overwrite a saved registration."""
+    assert "/kc_client_init register_oidc" in script
+    script = script.replace("/cryptpad/data", str(tmp_path)).replace("/ca_public", str(tmp_path))
+    helper = tmp_path / "kc_client_init"
+    script = script.replace("/kc_client_init", str(helper))
+    helper.write_text(
+        '#!/bin/sh\nset -eu\ntest "$1" = get_jwt\ntest "$2" = --datapath\n'
+        'echo sensitive > "$3/public/token.jwt"\necho sensitive\nexit 42\n',
+        encoding="utf-8",
+    )
+    helper.chmod(0o700)
+    (tmp_path / "ca_chain.pem").write_bytes(b"stack")
+    (tmp_path / "miniwerk_ca.pem").write_bytes(b"local")
+    result = subprocess.run(["sh", "-ec", script], capture_output=True, check=False)
+    assert result.returncode == 42
+    assert b"sensitive" not in result.stdout + result.stderr
+    assert not list((tmp_path / "oidc").iterdir())
+    saved = tmp_path / "oidc/registration.json"
+    saved.write_bytes(b"existing")
+    subprocess.run(["sh", "-ec", script], check=True)
+    assert saved.read_bytes() == b"existing"
+    assert (tmp_path / "stack-ca.pem").read_bytes() == b"stack\nlocal"
 
 
 def test_productsnginx_advertises_cryptpad_fqdns_on_docker_networks() -> None:
@@ -109,20 +137,3 @@ def test_cryptpad_uses_shared_product_port_in_compose_and_nginx() -> None:
         assert "NGINX_CRYPTPAD_PORT" not in compose
         assert "${NGINX_HTTPS_PRODUCT_PORT:-4626}:${NGINX_HTTPS_PRODUCT_PORT:-4626}" in compose
     assert "listen ${NGINX_CRYPTPAD_PORT} ssl;" not in template
-
-
-def test_cryptpad_trusts_stack_ca_for_oidc_callback_exchange() -> None:
-    """CryptPad's Node worker must trust the local stack CA when it calls public OIDC HTTPS endpoints."""
-    local_compose = _read(LOCAL_COMPOSE)
-    main_compose = _read(MAIN_COMPOSE)
-    for compose in (local_compose, main_compose):
-        assert "NODE_EXTRA_CA_CERTS: /tmp/cryptpad-extra-ca.pem" in compose
-        assert "- ca_public:/ca_public" in compose
-
-
-def test_cryptpad_entrypoint_builds_extra_ca_bundle_from_stack_cas() -> None:
-    """The runtime entrypoint should combine all local stack trust roots into the Node extra CA bundle."""
-    entrypoint = _read(CRYPTPAD_ENTRYPOINT)
-    assert "/ca_public/miniwerk_ca.pem" in entrypoint
-    assert "/ca_public/ca_chain.pem" in entrypoint
-    assert "cryptpad-extra-ca.pem" in entrypoint

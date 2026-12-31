@@ -140,7 +140,6 @@ Example .env-file with the minimal information needed::
     RMMTX_SRT_PUB_PASSWORD="input-secure-password"  # pragma: allowlist secret
     RMMTX_SRT_READ_PASSWORD="input-secure-password"  # pragma: allowlist secret
     RMCRYPTPAD_DATABASE_PASSWORD="input-secure-password" # pragma: allowlist secret
-    RMCRYPTPAD_OIDC_CLIENT_SECRET="input-secure-secret" # pragma: allowlist secret
 
 Replace "intput-secure-password" with a good passphrase that is unique for each replacment. You can generate an UUID with::
 
